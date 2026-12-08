@@ -584,6 +584,7 @@
             </h1>
             <form method="GET" action="{{ url_for('main.library') }}" class="library-search-box">
                 <input type="hidden" name="status_filter" value="{{ current_status_filter or 'all' }}">
+                <input type="hidden" name="ownership_filter" value="{{ current_ownership_filter or 'all' }}">
                 {% if current_category %}<input type="hidden" name="category" value="{{ current_category }}">{% endif %}
                 {% if current_publisher %}<input type="hidden" name="publisher" value="{{ current_publisher }}">{% endif %}
                 {% if current_language %}<input type="hidden" name="language" value="{{ current_language }}">{% endif %}
@@ -618,13 +619,17 @@
         <div class="col-12">
             <div class="card shadow-sm">
                 <div class="card-body">
+                    {# Each tile applies a status/ownership preset and is highlighted only when
+                       the current filters match that preset exactly. #}
+                    {% set active_status = current_status_filter or 'all' %}
+                    {% set active_ownership = current_ownership_filter or 'all' %}
                     {% set stat_buttons = [
-                        {'filter': 'reading', 'outline': 'warning', 'text': 'warning', 'label': 'Currently Reading', 'value': stats.currently_reading},
-                        {'filter': 'read', 'outline': 'success', 'text': 'success', 'label': 'Books Read', 'value': stats.books_read},
-                        {'filter': 'plan_to_read', 'outline': 'info', 'text': 'info', 'label': 'Plan to Read', 'value': stats.want_to_read},
-                        {'filter': 'wishlist', 'outline': 'primary', 'text': 'primary', 'label': 'Wishlist', 'value': stats.wishlist},
-                        {'filter': 'on_hold', 'outline': 'secondary', 'text': 'secondary', 'label': 'On Hold', 'value': stats.on_hold},
-                        {'filter': 'all', 'outline': 'dark', 'text': 'dark', 'label': 'Total Books', 'value': stats.total_books}
+                        {'status': 'reading', 'ownership': 'all', 'outline': 'warning', 'text': 'warning', 'label': 'Currently Reading', 'value': stats.currently_reading},
+                        {'status': 'read', 'ownership': 'all', 'outline': 'success', 'text': 'success', 'label': 'Books Read', 'value': stats.books_read},
+                        {'status': 'plan_to_read', 'ownership': 'all', 'outline': 'info', 'text': 'info', 'label': 'Plan to Read', 'value': stats.want_to_read},
+                        {'status': 'all', 'ownership': 'wishlist', 'outline': 'primary', 'text': 'primary', 'label': 'Wishlist', 'value': stats.wishlist},
+                        {'status': 'on_hold', 'ownership': 'all', 'outline': 'secondary', 'text': 'secondary', 'label': 'On Hold', 'value': stats.on_hold},
+                        {'status': 'all', 'ownership': 'all', 'outline': 'dark', 'text': 'dark', 'label': 'Total Books', 'value': stats.total_books}
                     ] %}
                     <div class="row align-items-center">
                         <div class="col-lg-10 col-md-9">
@@ -632,7 +637,9 @@
                                 <div class="row text-center">
                                     {% for btn in stat_buttons %}
                                         <div class="col-lg-2 col-md-4 mb-3 mb-lg-0">
-                                            <button class="btn btn-outline-{{ btn.outline }} w-100 filter-btn" data-filter="{{ btn.filter }}">
+                                            {% set is_active = active_status == btn.status and active_ownership == btn.ownership %}
+                                            <button class="btn {{ 'btn-' ~ btn.outline if is_active else 'btn-outline-' ~ btn.outline }} w-100 filter-btn"
+                                                    data-status="{{ btn.status }}" data-ownership="{{ btn.ownership }}" aria-pressed="{{ 'true' if is_active else 'false' }}">
                                                 <h4 class="mb-0 text-{{ btn.text }}">{{ btn.value }}</h4>
                                                 <small class="text-muted">{{ btn.label }}</small>
                                             </button>
@@ -650,7 +657,9 @@
                                     <div class="row g-2 text-center">
                                         {% for btn in stat_buttons %}
                                             <div class="col-6">
-                                                <button class="btn btn-outline-{{ btn.outline }} w-100 filter-btn" data-filter="{{ btn.filter }}">
+                                                {% set is_active = active_status == btn.status and active_ownership == btn.ownership %}
+                                                <button class="btn {{ 'btn-' ~ btn.outline if is_active else 'btn-outline-' ~ btn.outline }} w-100 filter-btn"
+                                                        data-status="{{ btn.status }}" data-ownership="{{ btn.ownership }}" aria-pressed="{{ 'true' if is_active else 'false' }}">
                                                     <h5 class="mb-0 text-{{ btn.text }}">{{ btn.value }}</h5>
                                                     <small class="text-muted d-block">{{ btn.label }}</small>
                                                 </button>
@@ -686,9 +695,24 @@
                 <div id="advancedFilters" class="collapse">
                     <div class="card-body">
                         <form method="GET" id="filter-form" action="{{ url_for('main.library') }}">
-                            <input type="hidden" name="status_filter" id="status_filter" value="{{ current_status_filter or 'all' }}">
                             {% if current_search %}<input type="hidden" name="search" value="{{ current_search }}">{% endif %}
                             <div class="row g-3">
+                                <div class="col-md-3">
+                                    <label for="status_filter" class="form-label">Status</label>
+                                    <select class="form-select" id="status_filter" name="status_filter">
+                                        {% for value, label in status_filter_choices %}
+                                            <option value="{{ value }}" {% if (current_status_filter or 'all') == value %}selected{% endif %}>{{ label }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
+                                <div class="col-md-3">
+                                    <label for="ownership_filter" class="form-label">Ownership</label>
+                                    <select class="form-select" id="ownership_filter" name="ownership_filter">
+                                        {% for value, label in ownership_filter_choices %}
+                                            <option value="{{ value }}" {% if (current_ownership_filter or 'all') == value %}selected{% endif %}>{{ label }}</option>
+                                        {% endfor %}
+                                    </select>
+                                </div>
                                 <div class="col-md-3">
                                     <label for="category" class="form-label">{{ get_genre_term() }}</label>
                                     <div class="dropdown-search-wrapper">
@@ -998,17 +1022,6 @@
                     {% endfor %}
                 </div>
 
-                <!-- No books message (hidden by default) -->
-                <div id="no-books-message" class="text-center py-5" style="display: none;">
-                    <div class="text-muted">
-                        <i class="bi bi-book display-1"></i>
-                        <p class="mt-3" id="no-books-text">No books found matching your current filter.</p>
-                        <button class="btn btn-outline-primary" onclick="clearStatusFilter()">
-                            Show All Books
-                        </button>
-                    </div>
-                </div>
-
                 <!-- Pagination controls (bottom) -->
                 <div class="d-flex justify-content-between align-items-center mt-4 mb-3 library-pagination">
                     <div class="text-muted small">
@@ -1025,19 +1038,24 @@
                 <div class="text-center py-5">
                     <div class="text-muted">
                         <i class="bi bi-book display-1"></i>
-                        {% if current_status_filter == 'reading' %}
+                        {% set empty_status = current_status_filter or 'all' %}
+                        {% set empty_ownership = current_ownership_filter or 'all' %}
+                        {% if empty_status != 'all' and empty_ownership != 'all' %}
+                            <h4 class="mt-3">No books match these filters</h4>
+                            <p class="mb-4">Try a different status or ownership filter.</p>
+                        {% elif empty_status == 'reading' %}
                             <h4 class="mt-3">You're not currently reading any books</h4>
                             <p class="mb-4">Start a new book from your library or add some books to read!</p>
-                        {% elif current_status_filter == 'read' %}
+                        {% elif empty_status == 'read' %}
                             <h4 class="mt-3">You haven't finished any books yet</h4>
                             <p class="mb-4">Complete some books and they'll appear here!</p>
-                        {% elif current_status_filter == 'plan_to_read' %}
+                        {% elif empty_status == 'plan_to_read' %}
                             <h4 class="mt-3">You have no books planned to read</h4>
                             <p class="mb-4">Add some books to your reading list!</p>
-                        {% elif current_status_filter == 'wishlist' %}
+                        {% elif empty_ownership == 'wishlist' %}
                             <h4 class="mt-3">You have no books on your wishlist</h4>
                             <p class="mb-4">Add books you want to acquire to your wishlist!</p>
-                        {% elif current_status_filter == 'on_hold' %}
+                        {% elif empty_status == 'on_hold' %}
                             <h4 class="mt-3">You have no books on hold</h4>
                             <p class="mb-4">Books you've paused will appear here!</p>
                         {% else %}
@@ -1166,34 +1184,28 @@ document.addEventListener('DOMContentLoaded', function() {
     // Initialize early so errors later in setup don't break the search clear UI.
     setupLibrarySearchClearButton();
 
-    // Initialize with the current filter from the URL, falling back to the hidden input default
-    const urlParams = new URLSearchParams(window.location.search);
-    const fallbackInput = document.getElementById('status_filter');
-    const fallbackFilter = fallbackInput ? (fallbackInput.value || 'all') : 'all';
-    const currentFilter = urlParams.get('status_filter') || fallbackFilter;
-    
-    // Set active filter button
-    updateActiveFilter(currentFilter);
-    
-    // Apply initial filter
-    applyStatusFilter(currentFilter);
-
     // Advanced Filters bar is styled as always-rounded (no state toggling).
 
-    // Filter button handlers -> submit form to server so filtering spans all pages
+    // Stat tiles apply a status/ownership preset via the Advanced Filters form so
+    // filtering spans all pages. Clicking the tile whose preset is already applied
+    // clears both filters.
+    const appliedStatus = {{ (current_status_filter or 'all')|tojson }};
+    const appliedOwnership = {{ (current_ownership_filter or 'all')|tojson }};
     document.querySelectorAll('.filter-btn').forEach(button => {
         button.addEventListener('click', function() {
-            const filter = this.dataset.filter;
-            const statusInput = document.getElementById('status_filter');
-            if (statusInput) {
-                // Toggle to 'all' when clicking the same active filter
-                const current = statusInput.value || 'all';
-                statusInput.value = (current === filter) ? 'all' : filter;
+            let status = this.dataset.status || 'all';
+            let ownership = this.dataset.ownership || 'all';
+            if (status === appliedStatus && ownership === appliedOwnership) {
+                status = 'all';
+                ownership = 'all';
             }
-            <!-- Prefetch JS deferred to a separate static file in future to avoid template lint issues -->
+            const statusSelect = document.getElementById('status_filter');
+            const ownershipSelect = document.getElementById('ownership_filter');
+            if (statusSelect) statusSelect.value = status;
+            if (ownershipSelect) ownershipSelect.value = ownership;
 
             const form = document.getElementById('filter-form');
-            if (form) form.submit();
+            if (form) form.requestSubmit ? form.requestSubmit() : form.submit();
         });
     });
 
@@ -1350,11 +1362,16 @@ document.addEventListener('DOMContentLoaded', function() {
                 const url = new URL(filterForm.action, window.location.origin);
                 const metaEl = document.getElementById('lib-meta');
                 const rows = parseInt((metaEl && metaEl.dataset.rows) ? metaEl.dataset.rows : '4', 10);
-                const cols = measureColumns() || 1;
+                // An empty result page has no book cards to measure. Keep the
+                // current page's column count then, or leave cols out so the
+                // next page measures itself (ensureCols). Never guess 1, which
+                // would shrink the page to a single column of books.
+                const currentCols = parseInt(new URLSearchParams(window.location.search).get('cols') || '0', 10);
+                const cols = measureColumns() || currentCols;
                 // Reset to first page when applying filters/sort/status.
                 url.searchParams.set('page', '1');
                 url.searchParams.set('rows', String(rows));
-                url.searchParams.set('cols', String(cols));
+                if (cols > 0) url.searchParams.set('cols', String(cols));
 
                 const formData = new FormData(filterForm);
                 for (const [key, value] of formData.entries()) {
@@ -1596,119 +1613,7 @@ document.addEventListener('DOMContentLoaded', function() {
         console.log('Navigating to:', bookUrl);
         window.location.href = bookUrl;
     };
-
-    window.clearStatusFilter = function() {
-        applyStatusFilter('all');
-        updateActiveFilter('all');
-    };
 });
-
-function applyStatusFilter(filter) {
-    const books = document.querySelectorAll('.book-item');
-    const noBooks = document.getElementById('no-books-message');
-    const noBooksText = document.getElementById('no-books-text');
-    let visibleCount = 0;
-
-    books.forEach(book => {
-        const readingStatus = book.dataset.readingStatus;
-        const ownershipStatus = book.dataset.ownershipStatus;
-        let shouldShow = false;
-
-    switch(filter) {
-            case 'all':
-                shouldShow = true;
-                break;
-            case 'reading':
-        // Handle both legacy 'reading' and new 'currently_reading'
-        shouldShow = (readingStatus === 'reading' || readingStatus === 'currently_reading');
-                break;
-            case 'read':
-                shouldShow = readingStatus === 'read';
-                break;
-            case 'plan_to_read':
-                shouldShow = readingStatus === 'plan_to_read';
-                break;
-            case 'on_hold':
-                shouldShow = readingStatus === 'on_hold';
-                break;
-            case 'wishlist':
-                shouldShow = ownershipStatus === 'wishlist';
-                break;
-        }
-
-        if (shouldShow) {
-            book.style.display = '';
-            visibleCount++;
-        } else {
-            book.style.display = 'none';
-        }
-    });
-
-    // Update book count (if present)
-    const bookCountEl = document.getElementById('book-count');
-    if (bookCountEl) {
-        bookCountEl.textContent = visibleCount;
-    }
-    
-    // Update no books message based on filter
-    if (noBooksText && visibleCount === 0) {
-        let message = 'No books found matching your current filter.';
-        switch(filter) {
-            case 'reading':
-                message = "You're not currently reading any books.";
-                break;
-            case 'read':
-                message = "You haven't finished any books yet.";
-                break;
-            case 'plan_to_read':
-                message = "You have no books planned to read.";
-                break;
-            case 'on_hold':
-                message = "You have no books on hold.";
-                break;
-            case 'wishlist':
-                message = "You have no books on your wishlist.";
-                break;
-            case 'all':
-                message = "Your library is empty.";
-                break;
-        }
-        noBooksText.textContent = message;
-    }
-    
-    // Show/hide no books message (if present)
-    if (noBooks) {
-        noBooks.style.display = visibleCount === 0 ? 'block' : 'none';
-    }
-    
-    // Update hidden form field (if present)
-    const statusFilterInput = document.getElementById('status_filter');
-    if (statusFilterInput) {
-        statusFilterInput.value = filter;
-    }
-}
-
-function updateActiveFilter(filter) {
-    document.querySelectorAll('.filter-btn').forEach(btn => {
-        if (btn.dataset.filter === filter) {
-            btn.classList.remove('btn-outline-warning', 'btn-outline-success', 'btn-outline-info', 'btn-outline-primary', 'btn-outline-secondary', 'btn-outline-dark');
-            if (filter === 'reading') btn.classList.add('btn-warning');
-            else if (filter === 'read') btn.classList.add('btn-success');
-            else if (filter === 'plan_to_read') btn.classList.add('btn-info');
-            else if (filter === 'wishlist') btn.classList.add('btn-primary');
-            else if (filter === 'on_hold') btn.classList.add('btn-secondary');
-            else btn.classList.add('btn-dark');
-        } else {
-            btn.classList.remove('btn-warning', 'btn-success', 'btn-info', 'btn-primary', 'btn-secondary', 'btn-dark');
-            if (btn.dataset.filter === 'reading') btn.classList.add('btn-outline-warning');
-            else if (btn.dataset.filter === 'read') btn.classList.add('btn-outline-success');
-            else if (btn.dataset.filter === 'plan_to_read') btn.classList.add('btn-outline-info');
-            else if (btn.dataset.filter === 'wishlist') btn.classList.add('btn-outline-primary');
-            else if (btn.dataset.filter === 'on_hold') btn.classList.add('btn-outline-secondary');
-            else btn.classList.add('btn-outline-dark');
-        }
-    });
-}
 
 function getFilterDropdownRegistry() {
     const registry = {};

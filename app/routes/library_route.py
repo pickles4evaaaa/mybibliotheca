@@ -19,6 +19,131 @@ from app.utils.user_settings import get_library_view_defaults
 from .book_route_helpers import _humanize_status
 
 
+# (value, label) pairs for the library's reading-status and ownership filters.
+LIBRARY_STATUS_FILTER_CHOICES = (
+    ('all', 'All'),
+    ('reading', 'Currently Reading'),
+    ('read', 'Read'),
+    ('plan_to_read', 'Plan to Read'),
+    ('on_hold', 'On Hold'),
+    ('did_not_finish', 'Did Not Finish'),
+)
+LIBRARY_OWNERSHIP_FILTER_CHOICES = (
+    ('all', 'All'),
+    ('owned', 'Owned'),
+    ('borrowed', 'Borrowed'),
+    ('loaned', 'Loaned'),
+    ('wishlist', 'Wishlist'),
+)
+_STATUS_FILTER_VALUES = {value for value, _ in LIBRARY_STATUS_FILTER_CHOICES}
+_OWNERSHIP_FILTER_VALUES = {value for value, _ in LIBRARY_OWNERSHIP_FILTER_CHOICES}
+_STATUS_FILTER_ALIASES = {
+    'currently_reading': 'reading',
+    'want_to_read': 'plan_to_read',
+    'dnf': 'did_not_finish',
+}
+
+
+def _clean_token(raw) -> str:
+    return raw.strip().lower() if isinstance(raw, str) else ''
+
+
+def resolve_library_filters(raw_status, raw_ownership, default_status='all'):
+    """Return the (status_filter, ownership_filter) pair for a library request.
+
+    The user's default view applies only when the request names neither
+    filter; otherwise a missing filter means 'all'. Unknown values fall back
+    to 'all'. ``status_filter=wishlist`` (old links and saved defaults) is
+    read as ``ownership_filter=wishlist`` unless an ownership filter is given.
+    """
+    if raw_status is None and raw_ownership is None:
+        raw_status = default_status
+
+    status = _clean_token(raw_status)
+    status = _STATUS_FILTER_ALIASES.get(status, status)
+    ownership = _clean_token(raw_ownership)
+
+    if status == 'wishlist':
+        status = 'all'
+        ownership = ownership or 'wishlist'
+
+    if status not in _STATUS_FILTER_VALUES:
+        status = 'all'
+    if ownership not in _OWNERSHIP_FILTER_VALUES:
+        ownership = 'all'
+    return status, ownership
+
+
+def get_reading_status(book):
+    """Get a canonical reading status for a book.
+
+    Normalizes common variants to one of:
+    - 'read'
+    - 'currently_reading'
+    - 'on_hold'
+    - 'plan_to_read'
+    - 'did_not_finish'
+    Returns '' when no personal status is set.
+    """
+    if isinstance(book, dict):
+        # First try direct field, then nested under ownership, then legacy field
+        status = (book.get('reading_status') or
+                  book.get('ownership', {}).get('reading_status') or
+                  book.get('status'))  # legacy field
+    else:
+        status = getattr(book, 'reading_status', None)
+
+    if hasattr(status, 'value'):
+        status = status.value
+
+    # Normalize
+    if isinstance(status, str):
+        rs = status.strip().lower()
+    else:
+        rs = status
+
+    if rs in (None, '', 'unknown', 'library_only'):
+        # Empty/default status remains empty to reflect no personal status set
+        rs = ''
+    elif rs in ('reading', 'currently reading'):
+        rs = 'currently_reading'
+    elif rs in ('onhold', 'on-hold', 'paused'):
+        rs = 'on_hold'
+    elif rs in ('finished', 'complete', 'completed'):
+        rs = 'read'
+    elif rs in ('want_to_read', 'wishlist_reading'):
+        rs = 'plan_to_read'
+    elif rs in ('dnf', 'did not finish'):
+        rs = 'did_not_finish'
+
+    return rs
+
+
+def get_ownership_status(book):
+    """Get a book's ownership status, lowercased; books with none count as 'owned'."""
+    if isinstance(book, dict):
+        # First try direct field, then nested under ownership
+        status = (book.get('ownership_status') or
+                  book.get('ownership', {}).get('ownership_status'))
+    else:
+        status = getattr(book, 'ownership_status', None)
+    if hasattr(status, 'value'):
+        status = status.value
+    return _clean_token(status) or 'owned'
+
+
+def book_matches_library_filters(book, status_filter, ownership_filter) -> bool:
+    """True when a book passes both the reading-status and ownership filters."""
+    if status_filter and status_filter != 'all':
+        wanted = 'currently_reading' if status_filter == 'reading' else status_filter
+        if get_reading_status(book) != wanted:
+            return False
+    if ownership_filter and ownership_filter != 'all':
+        if get_ownership_status(book) != ownership_filter:
+            return False
+    return True
+
+
 @login_required
 def library():
     # Determine per-user defaults for status/sort fallbacks
@@ -28,8 +153,11 @@ def library():
         default_status, default_sort = ('all', 'title_asc')
 
     # Get filter parameters from URL, falling back to per-user defaults
-    raw_status = request.args.get('status_filter')
-    status_filter = (raw_status.strip().lower() if isinstance(raw_status, str) else '') or default_status
+    status_filter, ownership_filter = resolve_library_filters(
+        request.args.get('status_filter'),
+        request.args.get('ownership_filter'),
+        default_status,
+    )
     category_filter = request.args.get('category', '')
     publisher_filter = request.args.get('publisher', '')
     language_filter = request.args.get('language', '')
@@ -84,7 +212,8 @@ def library():
     # Decide data retrieval strategy: if any filter is active OR non-default sort is used, pull all then filter/sort across full set
     offset = (page - 1) * per_page
     has_filter = any([
-        status_filter and status_filter != 'all',
+        status_filter != 'all',
+        ownership_filter != 'all',
         bool(search_query),
         bool(category_filter.strip()) if isinstance(category_filter, str) else False,
         bool(publisher_filter.strip()) if isinstance(publisher_filter, str) else False,
@@ -143,54 +272,7 @@ def library():
             books_without_locations += 1
     
     
-    # Calculate statistics for filter buttons - handle both dict and object formats
-    def get_reading_status(book):
-        """Get a canonical reading status for a book.
-
-        Normalizes common variants to one of:
-        - 'read'
-        - 'currently_reading'
-        - 'on_hold'
-        - 'plan_to_read'
-        Returns None only if no status can be determined.
-        """
-        if isinstance(book, dict):
-            # First try direct field, then nested under ownership, then legacy field
-            status = (book.get('reading_status') or
-                      book.get('ownership', {}).get('reading_status') or
-                      book.get('status'))  # legacy field
-        else:
-            status = getattr(book, 'reading_status', None)
-
-        # Normalize
-        if isinstance(status, str):
-            rs = status.strip().lower()
-        else:
-            rs = status
-
-        if rs in (None, '', 'unknown', 'library_only'):
-            # Empty/default status remains empty to reflect no personal status set
-            rs = ''
-        elif rs in ('reading', 'currently reading'):
-            rs = 'currently_reading'
-        elif rs in ('onhold', 'on-hold', 'paused'):
-            rs = 'on_hold'
-        elif rs in ('finished', 'complete', 'completed'):
-            rs = 'read'
-        elif rs in ('want_to_read', 'wishlist_reading'):
-            rs = 'plan_to_read'
-
-        return rs
-    
-    def get_ownership_status(book):
-        if isinstance(book, dict):
-            # First try direct field, then nested under ownership
-            status = (book.get('ownership_status') or 
-                     book.get('ownership', {}).get('ownership_status'))
-            return status
-        return getattr(book, 'ownership_status', None)
-    
-    # We'll compute stats after applying non-status filters.
+    # We'll compute stats after applying the other filters, before status/ownership.
     stats: Dict[str, Any] = {}
 
     # Start from the working set
@@ -240,7 +322,7 @@ def library():
 
         return raw
 
-    # Apply other filters (excluding status_filter so stat tiles remain meaningful)
+    # Apply other filters (status/ownership come later so stat tiles remain meaningful)
     def _parse_finish_date(val):
         if not val:
             return None
@@ -346,7 +428,7 @@ def library():
 
     # Compute statistics for filter buttons.
     # If we're already in "full fetch" mode (has_filter), these reflect the current
-    # filter context (excluding status_filter). Otherwise, fall back to cached global counts.
+    # filter context (excluding status/ownership). Otherwise, fall back to cached global counts.
     if has_filter:
         computed_counts: Dict[str, int] = {
             'read': 0,
@@ -368,7 +450,7 @@ def library():
             elif rs == 'plan_to_read':
                 computed_counts['plan_to_read'] += 1
 
-            if isinstance(owner, str) and owner.strip().lower() == 'wishlist':
+            if owner == 'wishlist':
                 computed_counts['wishlist'] += 1
 
         stats = {
@@ -410,15 +492,12 @@ def library():
             'location_counts': location_counts
         }
 
-    # Apply status filter after other filters.
-    if status_filter and status_filter != 'all':
-        if status_filter == 'wishlist':
-            filtered_books = [book for book in filtered_books if get_ownership_status(book) == 'wishlist']
-        elif status_filter == 'reading':
-            # Handle both 'reading' and 'currently_reading' for backwards compatibility
-            filtered_books = [book for book in filtered_books if get_reading_status(book) in ['reading', 'currently_reading']]
-        else:
-            filtered_books = [book for book in filtered_books if get_reading_status(book) == status_filter]
+    # Apply status and ownership filters after the others.
+    if status_filter != 'all' or ownership_filter != 'all':
+        filtered_books = [
+            book for book in filtered_books
+            if book_matches_library_filters(book, status_filter, ownership_filter)
+        ]
 
     # Apply sorting
     def get_author_name(book):
@@ -898,7 +977,7 @@ def library():
         # ETag based on user, page/filter/sort, and version
         from app.utils.simple_cache import get_user_library_version
         version = get_user_library_version(str(current_user.id))
-        etag = f"W/\"lib:{current_user.id}:{page}:{rows}:{cols}:{per_page}:{status_filter}:{category_filter}:{publisher_filter}:{language_filter}:{location_filter}:{media_type_filter}:{finished_after_raw}:{finished_before_raw}:{search_query}:{sort_option}:{int(needs_review_only)}:v{version}\""
+        etag = f"W/\"lib:{current_user.id}:{page}:{rows}:{cols}:{per_page}:{status_filter}:{ownership_filter}:{category_filter}:{publisher_filter}:{language_filter}:{location_filter}:{media_type_filter}:{finished_after_raw}:{finished_before_raw}:{search_query}:{sort_option}:{int(needs_review_only)}:v{version}\""
         if request.headers.get('If-None-Match') == etag:
             return ('', 304)
         resp = make_response(jsonify({
@@ -915,7 +994,7 @@ def library():
     # ETag for HTML response too
     from app.utils.simple_cache import get_user_library_version
     _version = get_user_library_version(str(current_user.id))
-    _html_etag = f"W/\"libhtml:{current_user.id}:{page}:{rows}:{cols}:{per_page}:{status_filter}:{category_filter}:{publisher_filter}:{language_filter}:{location_filter}:{media_type_filter}:{finished_after_raw}:{finished_before_raw}:{search_query}:{sort_option}:{int(needs_review_only)}:v{_version}\""
+    _html_etag = f"W/\"libhtml:{current_user.id}:{page}:{rows}:{cols}:{per_page}:{status_filter}:{ownership_filter}:{category_filter}:{publisher_filter}:{language_filter}:{location_filter}:{media_type_filter}:{finished_after_raw}:{finished_before_raw}:{search_query}:{sort_option}:{int(needs_review_only)}:v{_version}\""
     if request.headers.get('If-None-Match') == _html_etag:
         return ('', 304)
 
@@ -937,6 +1016,9 @@ def library():
         locations=sorted([loc for loc in locations if loc is not None and loc != '']),
         media_types=media_type_options,
         current_status_filter=status_filter,
+        current_ownership_filter=ownership_filter,
+        status_filter_choices=LIBRARY_STATUS_FILTER_CHOICES,
+        ownership_filter_choices=LIBRARY_OWNERSHIP_FILTER_CHOICES,
         current_category=category_filter,
         current_publisher=publisher_filter,
         current_language=language_filter,
