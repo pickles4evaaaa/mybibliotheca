@@ -1764,7 +1764,11 @@ def update_status(uid):
     flash('Book status updated.')
     return redirect(url_for('book.view_book_enhanced', uid=uid))
 
-from .library_route import library as _library
+from .library_route import (
+    LIBRARY_OWNERSHIP_FILTER_CHOICES,
+    LIBRARY_STATUS_FILTER_CHOICES,
+    library as _library,
+)
 
 
 def _public_book_value(book: Any, key: str, default: Any = None) -> Any:
@@ -2669,11 +2673,11 @@ def update_book_details(uid):
                 # Determine the appropriate filter based on the new reading status
                 if reading_status:
                     if reading_status == 'wishlist':
-                        return redirect(url_for('main.library', status_filter='wishlist'))
+                        return redirect(url_for('main.library', ownership_filter='wishlist'))
                     else:
                         return redirect(url_for('main.library', status_filter=reading_status))
                 elif ownership_status == 'wishlist':
-                    return redirect(url_for('main.library', status_filter='wishlist'))
+                    return redirect(url_for('main.library', ownership_filter='wishlist'))
                 else:
                     return redirect(url_for('main.library'))
         else:
@@ -4124,6 +4128,9 @@ def search_books_in_library():
         locations=sorted([loc for loc in locations if loc is not None and loc != '']),
         media_types=media_type_options,
         current_status_filter='all',
+        current_ownership_filter='all',
+        status_filter_choices=LIBRARY_STATUS_FILTER_CHOICES,
+        ownership_filter_choices=LIBRARY_OWNERSHIP_FILTER_CHOICES,
         current_category=category_filter,
         current_publisher=publisher_filter,
         current_language=language_filter,
